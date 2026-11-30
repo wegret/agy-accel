@@ -1,6 +1,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,10 @@ func TestValidateBounds(t *testing.T) {
 		{
 			name:   "headChars为负",
 			mutate: func(c *Config) { c.Output.HeadChars = -1 },
+		},
+		{
+			name:   "head与tail相加可能溢出",
+			mutate: func(c *Config) { c.Output.HeadChars = math.MaxInt },
 		},
 		{
 			name: "head与tail之和大于等于inlineMaxChars",

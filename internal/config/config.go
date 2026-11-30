@@ -27,7 +27,7 @@ func (c OutputConfig) Validate() error {
 	if c.HeadChars < 0 || c.TailChars < 0 {
 		return errors.New("output.headChars 与 output.tailChars 不能为负数")
 	}
-	if c.HeadChars+c.TailChars >= c.InlineMaxChars {
+	if c.HeadChars >= c.InlineMaxChars-c.TailChars {
 		return fmt.Errorf(
 			"output.headChars (%d) + output.tailChars (%d) 必须小于 output.inlineMaxChars (%d)",
 			c.HeadChars, c.TailChars, c.InlineMaxChars,
