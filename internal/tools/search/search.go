@@ -256,7 +256,7 @@ func runTextOrRegexQuery(
 		return body, err
 	}
 	if q.OutputMode == "content" && (q.ExpandSymbols == nil || *q.ExpandSymbols) {
-		body = appendMatchedSymbolBodies(baseCwd, targetPath, body)
+		body = appendMatchedSymbolBodies(baseCwd, targetPath, body, q.ContextLines)
 	}
 	return body, nil
 }
