@@ -79,11 +79,29 @@ func (c ExecConfig) Validate() error {
 	return nil
 }
 
+type WorkspaceConfig struct {
+	AllowedRoots []string `json:"allowedRoots,omitempty"`
+}
+
+func (c WorkspaceConfig) Validate() error {
+	for i, root := range c.AllowedRoots {
+		trimmed := strings.TrimSpace(root)
+		if trimmed == "" {
+			return fmt.Errorf("workspace.allowedRoots[%d] 不能为空", i)
+		}
+		if !filepath.IsAbs(trimmed) {
+			return fmt.Errorf("workspace.allowedRoots[%d] (%q) 必须为绝对路径", i, root)
+		}
+	}
+	return nil
+}
+
 type Config struct {
 	Output    OutputConfig    `json:"output"`
 	Spill     SpillConfig     `json:"spill"`
 	ReadGuard ReadGuardConfig `json:"readGuard"`
 	Exec      ExecConfig      `json:"exec"`
+	Workspace WorkspaceConfig `json:"workspace"`
 
 	DataDir string `json:"-"` // 运行时解析目录，不序列化到配置文件
 }
@@ -122,6 +140,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.Exec.Validate(); err != nil {
+		return err
+	}
+	if err := c.Workspace.Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -181,12 +202,13 @@ func LoadWithEnv(dataDir string, lookup EnvLookup) (Config, error) {
 	return cfg, nil
 }
 
-// 使用指针区分“未在 JSON 中提供”与“显式设置为 0/false”。
+// 使用指针区分“未在 JSON 中提供”与“显式设置为 0/false/空数组”。
 type configOverlay struct {
 	Output    *outputOverlay    `json:"output"`
 	Spill     *spillOverlay     `json:"spill"`
 	ReadGuard *readGuardOverlay `json:"readGuard"`
 	Exec      *execOverlay      `json:"exec"`
+	Workspace *workspaceOverlay `json:"workspace"`
 }
 
 type outputOverlay struct {
@@ -209,6 +231,10 @@ type readGuardOverlay struct {
 type execOverlay struct {
 	DefaultConcurrency *int `json:"defaultConcurrency"`
 	DefaultTimeoutSec  *int `json:"defaultTimeoutSec"`
+}
+
+type workspaceOverlay struct {
+	AllowedRoots *[]string `json:"allowedRoots"`
 }
 
 func mergeJSON(cfg *Config, raw []byte) error {
@@ -239,6 +265,18 @@ func mergeJSON(cfg *Config, raw []byte) error {
 	if ov.Exec != nil {
 		applyIntPtr(&cfg.Exec.DefaultConcurrency, ov.Exec.DefaultConcurrency)
 		applyIntPtr(&cfg.Exec.DefaultTimeoutSec, ov.Exec.DefaultTimeoutSec)
+	}
+	if ov.Workspace != nil && ov.Workspace.AllowedRoots != nil {
+		roots := make([]string, 0, len(*ov.Workspace.AllowedRoots))
+		for _, r := range *ov.Workspace.AllowedRoots {
+			trimmed := strings.TrimSpace(r)
+			if trimmed == "" {
+				roots = append(roots, "")
+				continue
+			}
+			roots = append(roots, filepath.Clean(trimmed))
+		}
+		cfg.Workspace.AllowedRoots = roots
 	}
 	return nil
 }
@@ -275,6 +313,28 @@ func applyEnvOverrides(cfg *Config, lookup EnvLookup) error {
 			return err
 		}
 	}
+	if err := readPathListEnv(lookup, "AGY_ACCEL_ALLOWED_ROOTS", &cfg.Workspace.AllowedRoots); err != nil {
+		return err
+	}
+	return nil
+}
+
+func readPathListEnv(lookup EnvLookup, key string, dst *[]string) error {
+	raw := lookupTrimmed(lookup, key)
+	if raw == "" {
+		return nil
+	}
+	parts := filepath.SplitList(raw)
+	roots := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			roots = append(roots, filepath.Clean(trimmed))
+		}
+	}
+	if len(roots) == 0 {
+		return fmt.Errorf("环境变量 %s=%q 未包含有效路径", key, raw)
+	}
+	*dst = roots
 	return nil
 }
 

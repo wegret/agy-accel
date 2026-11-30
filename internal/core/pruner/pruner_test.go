@@ -91,3 +91,29 @@ func TestPruneMiddleNoOpUnderLimit(t *testing.T) {
 		t.Fatalf("结果异常: %+v", res)
 	}
 }
+
+func TestExtractFailureSummary(t *testing.T) {
+	var lines []string
+	for i := 0; i < 40; i++ {
+		lines = append(lines, "ok   example.com/pkg/ok_case")
+	}
+	lines[10] = "completions_test.go:42: AssertionError: want \"--flag\", got \"--help\""
+	lines[11] = "    diff detail line 1"
+	lines[12] = "    diff detail line 2"
+	lines = append(lines, "FAIL example.com/pkg 0.42s")
+
+	summary := ExtractFailureSummary(strings.Join(lines, "\n"), 2000)
+	for _, want := range []string{
+		"completions_test.go:42:",
+		"diff detail line 1",
+		"diff detail line 2",
+		"FAIL example.com/pkg 0.42s",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("失败摘要缺少 %q:\n%s", want, summary)
+		}
+	}
+	if strings.Count(summary, "ok_case") > 22 {
+		t.Fatalf("未折叠前置通过日志噪声:\n%s", summary)
+	}
+}

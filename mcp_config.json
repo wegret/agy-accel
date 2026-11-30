@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "accel": {
+      "command": "./bin/agy-accel",
+      "args": [
+        "mcp"
+      ],
+      "tools": {
+        "search": {
+          "eager": true
+        },
+        "inspect": {
+          "eager": true
+        },
+        "patch": {
+          "eager": true
+        },
+        "exec": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

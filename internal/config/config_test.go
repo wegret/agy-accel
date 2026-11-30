@@ -180,3 +180,44 @@ func TestResolveDataDirPriority(t *testing.T) {
 		t.Fatalf("期望回退使用 PLUGIN_DATA，实际 %q", got)
 	}
 }
+
+func TestWorkspaceAllowedRootsConfigAndEnv(t *testing.T) {
+	tmp := t.TempDir()
+	rootA := filepath.Join(tmp, "repo-a")
+	rootB := filepath.Join(tmp, "repo-b")
+	rootC := filepath.Join(tmp, "repo-c")
+
+	raw := `{"workspace":{"allowedRoots":[` + strconvQuote(rootA) + `]}}`
+	if err := os.WriteFile(filepath.Join(tmp, "config.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadWithEnv(tmp, mapEnv(nil))
+	if err != nil {
+		t.Fatalf("加载 allowedRoots 失败: %v", err)
+	}
+	if len(cfg.Workspace.AllowedRoots) != 1 || cfg.Workspace.AllowedRoots[0] != rootA {
+		t.Fatalf("JSON allowedRoots 异常: %v", cfg.Workspace.AllowedRoots)
+	}
+
+	envVal := strings.Join([]string{rootB, rootC}, string(os.PathListSeparator))
+	cfgEnv, err := LoadWithEnv(tmp, mapEnv(map[string]string{
+		"AGY_ACCEL_ALLOWED_ROOTS": envVal,
+	}))
+	if err != nil {
+		t.Fatalf("环境变量覆盖 allowedRoots 失败: %v", err)
+	}
+	if len(cfgEnv.Workspace.AllowedRoots) != 2 || cfgEnv.Workspace.AllowedRoots[0] != rootB || cfgEnv.Workspace.AllowedRoots[1] != rootC {
+		t.Fatalf("环境变量 allowedRoots 解析异常: %v", cfgEnv.Workspace.AllowedRoots)
+	}
+
+	if _, err := LoadWithEnv(tmp, mapEnv(map[string]string{
+		"AGY_ACCEL_ALLOWED_ROOTS": "relative/dir",
+	})); err == nil {
+		t.Fatal("相对路径 allowedRoots 应被校验拒绝")
+	}
+}
+
+func strconvQuote(s string) string {
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
+}
