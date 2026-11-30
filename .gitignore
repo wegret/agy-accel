@@ -1,0 +1,14 @@
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
