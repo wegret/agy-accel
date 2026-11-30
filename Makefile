@@ -12,11 +12,13 @@ LDFLAGS := -s -w \
 
 ifeq ($(OS),Windows_NT)
 	BIN_EXT := .exe
+	PYTHON ?= python
 else
 	BIN_EXT :=
+	PYTHON ?= python3
 endif
 
-.PHONY: build test test-race vet fmt fmt-check check clean
+.PHONY: build test test-race vet fmt fmt-check check bench-test bench-fetch bench-run clean
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)$(BIN_EXT) ./cmd/agy-accel
@@ -41,7 +43,16 @@ fmt-check:
 		exit 1; \
 	fi
 
-check: fmt-check vet test
+check: fmt-check vet test bench-test
+
+bench-test:
+	$(PYTHON) -m unittest discover -s benchmarks -p "test_*.py" -v
+
+bench-fetch:
+	$(PYTHON) benchmarks/fetch.py
+
+bench-run:
+	$(PYTHON) benchmarks/run.py
 
 clean:
 	rm -rf bin dist coverage.txt

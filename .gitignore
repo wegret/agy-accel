@@ -12,3 +12,7 @@ coverage.txt
 Thumbs.db
 .vscode/
 .idea/
+
+/benchmarks/.work/
+__pycache__/
+*.pyc

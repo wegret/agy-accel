@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "suites": [
+    {
+      "suite_id": "cobra-evo",
+      "repo": "cobra",
+      "repo_url": "https://github.com/spf13/cobra.git",
+      "lang": "Go",
+      "anchor": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+      "verify_hint": "go test ./...",
+      "code_globs": [
+        "*.go",
+        "**/*.go"
+      ],
+      "test_globs": [
+        "*_test.go",
+        "**/*_test.go"
+      ],
+      "test_cmd": [
+        "go",
+        "test",
+        "-run",
+        "TestCompleteWithDisableFlagParsing|TestCompletionCobraFlags|TestSetHelpTemplate|TestSetUsageTemplate|TestCustomDefaultShellCompDirective|TestCompletionDoesNotMutateOsArgs|TestNoDuplicateArgs",
+        "."
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "id": "cobra-t1-disable-flag-comp",
+          "sha": "b711e8760b73c6aa1b4aa1bef3a26da5926f175d",
+          "title": "Do not auto-add default --help/--version flags in completion when DisableFlagParsing is true",
+          "body": "In `getCompletions` (`completions.go`), Cobra unconditionally calls `finalCmd.InitDefaultHelpFlag()` and `finalCmd.InitDefaultVersionFlag()`. When `finalCmd.DisableFlagParsing == true`, Cobra should NOT automatically initialize the default `--help`/`-h` and `--version`/`-v` flags during completion (otherwise plugins handling their own flags get duplicate/unwanted completions).\nHowever, if the command itself explicitly defined non-inherited flags (via `Flags()`), flag-name completion should still complete `finalCmd.NonInheritedFlags()` (alongside `InheritedFlags()`) even when `DisableFlagParsing == true`."
+        },
+        {
+          "turn": 2,
+          "id": "cobra-t2-reset-templates",
+          "sha": "ab5cadcc1bbe224b329726fc5f8b99d6f93e9805",
+          "title": "Allow resetting usage, help, and version templates to default with empty string",
+          "body": "In `command.go`, calling `SetUsageTemplate(\"\")`, `SetHelpTemplate(\"\")`, or `SetVersionTemplate(\"\")` currently sets a non-nil empty template instead of resetting back to Cobra's default template behavior.\nUpdate `SetUsageTemplate`, `SetHelpTemplate`, and `SetVersionTemplate` so passing `\"\"` clears the custom template (`nil`) and restores the default template."
+        },
+        {
+          "turn": 3,
+          "id": "cobra-t3-default-directive",
+          "sha": "6dec1ae26659a130bdb4c985768d1853b0e1bc06",
+          "title": "Support customizing default ShellCompDirective on CompletionOptions with inheritance",
+          "body": "Allow customizing the fallback `ShellCompDirective` (normally `ShellCompDirectiveDefault`) for a command and its subcommands:\n1. Add field `DefaultShellCompDirective *ShellCompDirective` to `CompletionOptions` and helper method `func (receiver *CompletionOptions) SetDefaultShellCompDirective(directive ShellCompDirective)` in `completions.go`.\n2. In `getCompletions`, when no completion function provides a directive (the `else` branch that defaults to `ShellCompDirectiveDefault`), walk from `finalCmd` up its `parent` chain and use the nearest non-nil `CompletionOptions.DefaultShellCompDirective` before applying subsequent flag checks."
+        },
+        {
+          "turn": 4,
+          "id": "cobra-t4-os-args-mutation",
+          "sha": "746ef07158728502482cea9f880a6f4b21ef29a9",
+          "title": "Prevent shell completions from mutating os.Args backing array via slice append",
+          "body": "When `getCompletions(args []string)` runs with `TraverseChildren: true` and `args` comes from `os.Args[1:]`, `trimmedArgs := args[:len(args)-1]` shares the same backing array as `os.Args` with spare capacity.\nLater `append(finalArgs, \"--\")` overwrites `os.Args[len(os.Args)-1]` in-place with `\"--\"`.\nCopy `trimmedArgs` into a fresh slice in `getCompletions` so `os.Args` (or caller's slice) is never mutated."
+        },
+        {
+          "turn": 5,
+          "id": "cobra-t5-no-duplicate-args",
+          "sha": "ad460ea8f249db69c943a365fb84f3a59042d54e",
+          "title": "Add NoDuplicateArgs positional argument validator in args.go",
+          "body": "Add an exported `PositionalArgs` validator function in `args.go`:\n\n```go\nfunc NoDuplicateArgs(cmd *Command, args []string) error\n```\n\nIt should check positional `args` in order and, on the first duplicate argument, return:\n`fmt.Errorf(\"duplicate argument %q for %q\", arg, cmd.CommandPath())`, or `nil` if all arguments are unique."
+        }
+      ]
+    }
+  ]
+}
