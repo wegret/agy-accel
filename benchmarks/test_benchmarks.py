@@ -56,6 +56,20 @@ class TestSuitesAndGlobs(unittest.TestCase):
         self.assertTrue(common.is_test_file("completions_test.go", test_globs))
         self.assertTrue(common.is_test_file("pkg/sub/a_test.go", test_globs))
 
+    def test_workspace_install_spec_pins_mcp_root(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            wt = Path(td) / "wt"
+            wt.mkdir()
+            dest = wt / ".agents" / "plugins" / "agy-accel"
+            win_cmd, _ = bench_run.build_workspace_install_spec(wt, dest, {}, platform_name="nt")
+            self.assertIn("-Root", win_cmd)
+            self.assertEqual(win_cmd[win_cmd.index("-Root") + 1], str(wt.resolve()))
+
+            posix_cmd, posix_env = bench_run.build_workspace_install_spec(wt, dest, {}, platform_name="posix")
+            self.assertEqual(posix_cmd[0], "sh")
+            self.assertEqual(posix_env["PLUGIN_DEST"], str(dest))
+            self.assertEqual(posix_env["ALLOWED_ROOTS"], str(wt.resolve()))
+
 
 class TestMetricsAttributionAndAggregation(unittest.TestCase):
     def test_split_tool_and_model_context_delta(self) -> None:

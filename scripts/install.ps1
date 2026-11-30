@@ -3,10 +3,25 @@
 param(
     [string]$Dest = (Join-Path $HOME ".gemini\config\plugins\agy-accel"),
     [string]$Version = "",
-    [string]$GoExe = ""
+    [string]$GoExe = "",
+    [string[]]$Root = @()
 )
 
 $ErrorActionPreference = "Stop"
+
+function Resolve-FullPath {
+    param([string]$InputPath)
+    $Candidate = $InputPath.Trim()
+    if ([System.IO.Path]::IsPathRooted($Candidate)) {
+        return [System.IO.Path]::GetFullPath($Candidate)
+    }
+    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $Candidate))
+}
+
+if ([string]::IsNullOrWhiteSpace($Dest)) {
+    throw "-Dest 不能为空"
+}
+$Dest = Resolve-FullPath $Dest
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 foreach ($RelativePath in @("mcp_config.json", "rules/GEMINI.md", "agents/scout.md")) {
@@ -115,7 +130,19 @@ if (Test-Path $HooksSrc) {
     Write-Utf8NoBom -Path (Join-Path $Dest "hooks.json") -Content ($HooksObj | ConvertTo-Json -Depth 10)
 }
 
-# 若后续版本包含 mcp_config.json，结构化写入安装后的二进制绝对路径。
+# 若包含 mcp_config.json，结构化写入安装后的二进制绝对路径与可选授权 --root 参数。
+$ResolvedRoots = @()
+$SeenRoots = @{}
+foreach ($RawRoot in $Root) {
+    if ([string]::IsNullOrWhiteSpace($RawRoot)) { continue }
+    $AbsRoot = Resolve-FullPath $RawRoot
+    $Key = $AbsRoot.ToLowerInvariant()
+    if (-not $SeenRoots.ContainsKey($Key)) {
+        $SeenRoots[$Key] = $true
+        $ResolvedRoots += $AbsRoot
+    }
+}
+
 $McpSrc = Join-Path $RepoRoot "mcp_config.json"
 if (Test-Path $McpSrc) {
     $McpObj = Get-Content -Raw -Encoding UTF8 $McpSrc | ConvertFrom-Json
@@ -124,6 +151,17 @@ if (Test-Path $McpSrc) {
         foreach ($SrvProp in $McpObj.mcpServers.PSObject.Properties) {
             if ($SrvProp.Value.PSObject.Properties["command"] -and $SrvProp.Value.command -eq "./bin/agy-accel") {
                 $SrvProp.Value.command = $DestBinForward
+                if ($ResolvedRoots.Count -gt 0) {
+                    $BaseArgs = @()
+                    if ($SrvProp.Value.PSObject.Properties["args"] -and $null -ne $SrvProp.Value.args) {
+                        $BaseArgs = @($SrvProp.Value.args)
+                    }
+                    $ExtraArgs = @()
+                    foreach ($R in $ResolvedRoots) {
+                        $ExtraArgs += @("--root", $R)
+                    }
+                    $SrvProp.Value | Add-Member -Force -NotePropertyName "args" -NotePropertyValue (@($BaseArgs) + @($ExtraArgs))
+                }
             }
         }
     }

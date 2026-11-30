@@ -72,17 +72,40 @@ def toggle_global_plugin(agy_bin: str, name: str, enable: bool, env: dict[str, s
         raise RuntimeError(f"切换全局插件 {name} ({action}) 失败: {err}")
 
 
+def build_workspace_install_spec(
+    worktree: Path,
+    dest: Path,
+    env: dict[str, str],
+    platform_name: str | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """构造工作区级安装命令与环境，并将目标 worktree 绑定为 MCP 授权根目录。"""
+    resolved_wt = str(worktree.resolve())
+    plat = os.name if platform_name is None else platform_name
+    if plat == "nt":
+        script = REPO_ROOT / "scripts" / "install.ps1"
+        cmd = [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-Dest",
+            str(dest),
+            "-Root",
+            resolved_wt,
+        ]
+        return cmd, env
+    script = REPO_ROOT / "scripts" / "install.sh"
+    cmd = ["sh", str(script)]
+    run_env = dict(env, PLUGIN_DEST=str(dest), ALLOWED_ROOTS=resolved_wt)
+    return cmd, run_env
+
+
 def install_workspace_plugin(worktree: Path, env: dict[str, str]) -> None:
     """将当前仓库源码编译并安装到目标工作树的 .agents/plugins/agy-accel，避免污染全局插件配置。"""
     dest = worktree / ".agents" / "plugins" / "agy-accel"
-    if os.name == "nt":
-        script = REPO_ROOT / "scripts" / "install.ps1"
-        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Dest", str(dest)]
-        run_env = env
-    else:
-        script = REPO_ROOT / "scripts" / "install.sh"
-        cmd = ["sh", str(script)]
-        run_env = dict(env, PLUGIN_DEST=str(dest))
+    cmd, run_env = build_workspace_install_spec(worktree, dest, env)
 
     rc, out, err, _, _ = run_cmd(cmd, cwd=REPO_ROOT, env=run_env, timeout=120)
     if rc != 0:
