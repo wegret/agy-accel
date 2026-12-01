@@ -18,10 +18,13 @@ else
 	PYTHON ?= python3
 endif
 
-.PHONY: build test test-race vet fmt fmt-check check bench-test bench-fetch bench-run clean
+.PHONY: build release-dist test test-race vet fmt fmt-check check bench-test bench-fetch bench-run clean
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)$(BIN_EXT) ./cmd/agy-accel
+
+release-dist:
+	$(PYTHON) scripts/package_release.py --version "$(VERSION)" --out-dir dist
 
 test:
 	go test -count=1 ./...
