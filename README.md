@@ -1,5 +1,20 @@
 针对antigravity（desktop）的速度优化插件——让antigravity和codex/claude code一样快，最高能节省将近一半时间。
 
+## 安装
+
+### Windows
+
+```powershell
+irm https://github.com/wegret/agy-accel/releases/latest/download/install.ps1 | iex
+```
+
+### macOS / Linux
+
+```bash
+curl -fsSL https://github.com/wegret/agy-accel/releases/latest/download/install.sh | sh
+```
+
+
 ## 测试效果
 
 agy 测试统一用 gemini-4-neon-high。
