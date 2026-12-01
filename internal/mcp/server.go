@@ -363,11 +363,20 @@ func (s *Server) handleToolsCall(
 
 	rootsErr := s.ensureRootsSynced(callCtx, writeMu, bw, mode)
 	roots := s.authorizedRoots()
-	if len(roots) == 0 && rootsErr != nil {
-		return successResponse(id, callToolResult{
-			Content: []textContent{{Type: "text", Text: fmt.Sprintf("同步宿主 roots/list 失败: %v", rootsErr)}},
-			IsError: true,
-		})
+	if len(roots) == 0 {
+		if rootsErr != nil {
+			return successResponse(id, callToolResult{
+				Content: []textContent{{Type: "text", Text: fmt.Sprintf("同步宿主 roots/list 失败: %v", rootsErr)}},
+				IsError: true,
+			})
+		}
+		// 宿主显式声明支持 MCP roots 且返回空列表时保持 fail-closed，不退回信任请求自选 cwd。
+		if s.hostEnforcesRoots() {
+			return successResponse(id, callToolResult{
+				Content: []textContent{{Type: "text", Text: "拒绝执行：宿主未提供任何授权工作区根目录（roots/list 为空）"}},
+				IsError: true,
+			})
+		}
 	}
 
 	output, err := ExecuteTool(callCtx, s.cfg, s.spillStore, name, params.Arguments, roots, true)
@@ -582,6 +591,12 @@ func decodeResponseID(raw json.RawMessage) (string, bool) {
 		return strID, true
 	}
 	return string(trimmed), true
+}
+
+func (s *Server) hostEnforcesRoots() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.clientSupportsRoots
 }
 
 // authorizedRoots 按优先级返回当前会话受信任的根目录：标准 roots/list > 旧式 initialize 根目录 > 可信配置根目录。

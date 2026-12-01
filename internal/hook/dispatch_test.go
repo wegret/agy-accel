@@ -82,4 +82,66 @@ func TestRunSessionStartAndPreToolUse(t *testing.T) {
 			t.Fatalf("期望触发盲读改写，实际 %+v", resp)
 		}
 	})
+
+	t.Run("PreToolUse 对 MCP 工具自动注入当前会话 cwd 并拦截越界 cwd", func(t *testing.T) {
+		subDir := filepath.Join(ws, "sub")
+		outsideDir := t.TempDir()
+		_ = os.MkdirAll(subDir, 0o755)
+
+		// 1. 模型未传 cwd：透明注入当前会话 workspacePaths[0]，决策保持 ask 不绕过权限审查。
+		pMissing := fmt.Sprintf(
+			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"id":"2","name":"mcp_agy-accel_accel_search","args":{"queries":[{"type":"text","pattern":"foo"}]}}}`,
+			ws,
+		)
+		var out bytes.Buffer
+		if code := Run([]string{"pre-tool-use"}, strings.NewReader(pMissing), &out, cfg); code != 0 {
+			t.Fatalf("退出码非 0: %d", code)
+		}
+		var resp readguard.Output
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("解析输出失败: %v", err)
+		}
+		if resp.Decision != "ask" || resp.Overwrite["cwd"] != ws {
+			t.Fatalf("期望 decision=ask 且 overwrite.cwd=%q，实际 %+v", ws, resp)
+		}
+
+		// 2. 相对路径 cwd：自动解析为工作区内绝对路径。
+		pRel := fmt.Sprintf(
+			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"id":"3","name":"mcp_agy-accel-bench_accel_patch","args":{"cwd":"sub"}}}`,
+			ws,
+		)
+		out.Reset()
+		Run([]string{"pre-tool-use"}, strings.NewReader(pRel), &out, cfg)
+		resp = readguard.Output{}
+		_ = json.Unmarshal(out.Bytes(), &resp)
+		if resp.Decision != "ask" || resp.Overwrite["cwd"] != subDir {
+			t.Fatalf("相对 cwd 应解析为 %q，实际 %+v", subDir, resp)
+		}
+
+		// 3. 越出当前会话工作区的 cwd：直接 deny。
+		pOutside := fmt.Sprintf(
+			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"id":"4","name":"mcp_agy-accel_accel_exec","args":{"cwd":%q}}}`,
+			ws, outsideDir,
+		)
+		out.Reset()
+		Run([]string{"pre-tool-use"}, strings.NewReader(pOutside), &out, cfg)
+		resp = readguard.Output{}
+		_ = json.Unmarshal(out.Bytes(), &resp)
+		if resp.Decision != "deny" || !strings.Contains(resp.Reason, "越界 cwd") {
+			t.Fatalf("越界 cwd 必须拒绝，实际 %+v", resp)
+		}
+
+		// 4. 非本插件 MCP 工具不受干预。
+		pOther := fmt.Sprintf(
+			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"id":"5","name":"mcp_other_server_search","args":{}}}`,
+			ws,
+		)
+		out.Reset()
+		Run([]string{"pre-tool-use"}, strings.NewReader(pOther), &out, cfg)
+		resp = readguard.Output{}
+		_ = json.Unmarshal(out.Bytes(), &resp)
+		if resp.Decision != "ask" || len(resp.Overwrite) != 0 {
+			t.Fatalf("非本插件工具不应改写，实际 %+v", resp)
+		}
+	})
 }

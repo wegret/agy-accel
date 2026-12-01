@@ -128,24 +128,24 @@ func TestSessionWorkspaceBoundaryEnforced(t *testing.T) {
 		t.Fatalf("越出 initialize 根目录的 cwd 必须拒绝: %s", lines[2])
 	}
 
-	// 2. 未绑定工作区且未配置可信根目录的会话：即使请求显式传入 cwd 也必须拒绝（fail-closed）。
+	// 2. 宿主不支持 roots 且未配置可信根目录时：缺省 cwd 报错（不回退进程目录），显式传 cwd 开箱放行。
 	unbound := NewServer(cfg)
 	initEmpty := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
 	noCwdCall := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"ok.txt"}]}}}`
-	explicitOutsideCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"secret.txt"}]}}}`, wsOutside)
+	explicitCwdCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"secret.txt"}]}}}`, wsOutside)
 	var out2 bytes.Buffer
-	if err := unbound.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+noCwdCall+"\n"+explicitOutsideCall+"\n"), &out2); err != nil {
+	if err := unbound.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+noCwdCall+"\n"+explicitCwdCall+"\n"), &out2); err != nil {
 		t.Fatalf("Serve 失败: %v", err)
 	}
 	lines2 := strings.Split(strings.TrimSpace(out2.String()), "\n")
 	if len(lines2) != 3 {
 		t.Fatalf("期望 3 行响应，实际 %d:\n%s", len(lines2), out2.String())
 	}
-	if !strings.Contains(lines2[1], `"isError":true`) || !strings.Contains(lines2[1], "未获取到授权工作区根目录") {
-		t.Fatalf("未绑定会话缺少 cwd 时必须拒绝: %s", lines2[1])
+	if !strings.Contains(lines2[1], `"isError":true`) || !strings.Contains(lines2[1], "显式提供 cwd") {
+		t.Fatalf("未绑定会话缺少 cwd 时必须报错: %s", lines2[1])
 	}
-	if !strings.Contains(lines2[2], `"isError":true`) || !strings.Contains(lines2[2], "未获取到授权工作区根目录") {
-		t.Fatalf("未绑定会话显式传入任意 cwd 时也必须拒绝: %s", lines2[2])
+	if !strings.Contains(lines2[2], "outside") || !strings.Contains(lines2[2], `"isError":false`) {
+		t.Fatalf("不支持 roots 的宿主显式传入 cwd 应放行: %s", lines2[2])
 	}
 
 	// 3. 宿主未提供工作区但服务端配置了可信 allowedRoots：仅允许配置根目录及子目录。
@@ -263,7 +263,7 @@ func TestMCPRootsListAndChangeNotification(t *testing.T) {
 	replyRootsList(nil)
 
 	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"b.txt"}]}}}`, ws2))
-	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "未获取到授权工作区根目录") {
+	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "roots/list 为空") {
 		t.Fatalf("清空 roots 后必须拒绝任意 cwd: %s", r)
 	}
 

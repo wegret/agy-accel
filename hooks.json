@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "read_file|view_file",
+        "matcher": "read_file|view_file|mcp_.*_accel_(search|inspect|patch|exec)",
         "hooks": [
           {
             "type": "command",

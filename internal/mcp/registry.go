@@ -24,13 +24,13 @@ func isKnownTool(name string) bool {
 	}
 }
 
-// resolveToolCwd 强制将请求里的 cwd 约束在受信任根目录集合内；
-// 在 MCP 模式（requireRoots=true）下，缺少授权根目录时一律拒绝执行，绝不允许请求自选任意 cwd 充当工作区。
-func resolveToolCwd(reqCwd string, allowedRoots []string, requireRoots bool) (string, error) {
+// resolveToolCwd 在会话已绑定受信任根目录时强制校验 cwd 边界；
+// 若宿主不支持 MCP roots 且未配置白名单根目录，MCP 模式（requireCwd=true）要求显式传入 cwd（兼容不传 roots 的宿主，同时绝不回退进程目录）。
+func resolveToolCwd(reqCwd string, allowedRoots []string, requireCwd bool) (string, error) {
 	trimmed := strings.TrimSpace(reqCwd)
 	if len(allowedRoots) == 0 {
-		if requireRoots {
-			return "", fmt.Errorf("拒绝执行：当前 MCP 会话未获取到授权工作区根目录（宿主未提供 roots，且未通过 --root / AGY_ACCEL_ALLOWED_ROOTS / workspace.allowedRoots 配置可信根目录）")
+		if requireCwd && trimmed == "" {
+			return "", fmt.Errorf("当前 MCP 会话未绑定工作区根目录，请在参数中显式提供 cwd")
 		}
 		return trimmed, nil
 	}
@@ -55,7 +55,7 @@ func ExecuteTool(
 	name string,
 	rawArgs json.RawMessage,
 	allowedRoots []string,
-	requireRoots bool,
+	requireCwd bool,
 ) (string, error) {
 	normArgs, err := NormalizeToolArgs(rawArgs)
 	if err != nil {
@@ -68,7 +68,7 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 search 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireRoots)
+		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
@@ -80,7 +80,7 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 inspect 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireRoots)
+		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
@@ -92,7 +92,7 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 patch 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireRoots)
+		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
@@ -104,7 +104,7 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 exec 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireRoots)
+		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
@@ -127,7 +127,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Base working directory; defaults to the active workspace.",
+						"description": "Optional working directory; automatically filled with the active workspace.",
 					},
 					"queries": map[string]any{
 						"type":        "array",
@@ -193,7 +193,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Base working directory; defaults to the active workspace.",
+						"description": "Optional working directory; automatically filled with the active workspace.",
 					},
 					"files": map[string]any{
 						"type":        "array",
@@ -242,7 +242,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Base working directory; defaults to the active workspace.",
+						"description": "Optional working directory; automatically filled with the active workspace.",
 					},
 					"edits": map[string]any{
 						"type":        "array",
@@ -297,7 +297,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Default working directory; defaults to the active workspace.",
+						"description": "Optional working directory; automatically filled with the active workspace.",
 					},
 					"commands": map[string]any{
 						"type":        "array",

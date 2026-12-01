@@ -64,6 +64,10 @@ func Run(args []string, stdin io.Reader, stdout io.Writer, cfg config.Config) in
 			writeEmpty(stdout)
 			return 0
 		}
+		if out, handled := evaluateMCPWorkspace(in); handled {
+			writeJSONLine(stdout, out)
+			return 0
+		}
 		writeJSONLine(stdout, readguard.Evaluate(cfg.ReadGuard, in))
 		return 0
 
