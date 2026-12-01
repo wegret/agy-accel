@@ -127,7 +127,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional working directory; automatically filled with the active workspace.",
+						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
 					},
 					"queries": map[string]any{
 						"type":        "array",
@@ -193,7 +193,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional working directory; automatically filled with the active workspace.",
+						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
 					},
 					"files": map[string]any{
 						"type":        "array",
@@ -242,7 +242,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional working directory; automatically filled with the active workspace.",
+						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
 					},
 					"edits": map[string]any{
 						"type":        "array",
@@ -297,7 +297,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional working directory; automatically filled with the active workspace.",
+						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
 					},
 					"commands": map[string]any{
 						"type":        "array",
