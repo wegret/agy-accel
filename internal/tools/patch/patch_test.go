@@ -42,13 +42,20 @@ func TestExecuteAtomicRollbackVerifyAndBoundary(t *testing.T) {
 		t.Fatalf("原子失败后不应修改 a.txt，实际 %q", got)
 	}
 
-	// 越界写入必须被拒绝。
+	// 显式配置 AllowedRoots 时，白名单外写入必须被拒绝；默认不配置白名单时放行跨目录写入。
 	outsideContent := "boom"
 	if _, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
+		Cwd:          ws,
+		AllowedRoots: []string{ws},
+		Edits:        []FileEdit{{Path: "../escape.txt", Create: &outsideContent}},
+	}); err == nil || !strings.Contains(err.Error(), "白名单外部") {
+		t.Fatalf("显式配置 AllowedRoots 时应拒绝外部写入，实际 err=%v", err)
+	}
+	if _, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
 		Cwd:   ws,
-		Edits: []FileEdit{{Path: "../escape.txt", Create: &outsideContent}},
-	}); err == nil || !strings.Contains(err.Error(), "工作区外部") {
-		t.Fatalf("应拒绝工作区外写入，实际 err=%v", err)
+		Edits: []FileEdit{{Path: "../sibling.txt", Create: &outsideContent}},
+	}); err != nil {
+		t.Fatalf("未配置白名单时应放行跨目录写入，实际 err=%v", err)
 	}
 
 	// 正常应用 + 内联 verify PASS。

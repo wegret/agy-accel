@@ -37,11 +37,21 @@ func TestExecuteSymbolsRangesAndBoundary(t *testing.T) {
 		}
 	}
 
-	if _, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
+	// 默认不拦截跨目录路径（权限归宿主）；仅在显式配置 AllowedRoots 时拦截白名单外读取。
+	outOutside, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
 		Cwd:   ws,
 		Files: []FileSpec{{Path: "../outside.go"}},
-	}); err == nil || !strings.Contains(err.Error(), "工作区外部") {
-		t.Fatalf("应拦截工作区外读取，实际 err=%v", err)
+	})
+	if err != nil || !strings.Contains(outOutside, "package secret") {
+		t.Fatalf("默认应放行跨目录读取，实际 err=%v out=%s", err, outOutside)
+	}
+
+	if _, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
+		Cwd:          ws,
+		AllowedRoots: []string{ws},
+		Files:        []FileSpec{{Path: "../outside.go"}},
+	}); err == nil || !strings.Contains(err.Error(), "白名单外部") {
+		t.Fatalf("显式配置 AllowedRoots 时应拦截外部读取，实际 err=%v", err)
 	}
 
 	// 多文件极小预算下，零预算块与落盘提示都不得突破 maxChars 硬上限。

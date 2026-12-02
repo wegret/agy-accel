@@ -30,9 +30,10 @@ type FileSpec struct {
 }
 
 type Request struct {
-	Cwd      string     `json:"cwd,omitempty"`
-	Files    []FileSpec `json:"files"`
-	MaxChars int        `json:"maxChars,omitempty"`
+	Cwd          string     `json:"cwd,omitempty"`
+	Files        []FileSpec `json:"files"`
+	MaxChars     int        `json:"maxChars,omitempty"`
+	AllowedRoots []string   `json:"-"` // 显式配置白名单时启用边界校验，默认为空即放行跨目录路径
 }
 
 type fileOutcome struct {
@@ -92,7 +93,7 @@ func Execute(
 				outcomes[idx] = fileOutcome{err: ctx.Err()}
 				return
 			}
-			outcomes[idx] = inspectSingleFile(baseCwd, extraRoots, fs)
+			outcomes[idx] = inspectSingleFile(baseCwd, req.AllowedRoots, extraRoots, fs)
 		}(i, spec)
 	}
 	wg.Wait()
@@ -122,11 +123,11 @@ func Execute(
 	return toolutil.ApplyBudgetAndSpill(outCfg, spillStore, "inspect", "完整检查结果已落盘", req.MaxChars, blocks), nil
 }
 
-func inspectSingleFile(baseCwd string, extraRoots []string, spec FileSpec) fileOutcome {
+func inspectSingleFile(baseCwd string, allowedRoots, extraRoots []string, spec FileSpec) fileOutcome {
 	rawPath := strings.TrimSpace(spec.Path)
 	displayPath := filepath.ToSlash(rawPath)
 
-	targetPath, err := toolutil.ResolveWithinRoots(rawPath, baseCwd, extraRoots...)
+	targetPath, err := toolutil.ResolveTargetPath(rawPath, baseCwd, allowedRoots, extraRoots...)
 	if err != nil {
 		return fileOutcome{err: err}
 	}

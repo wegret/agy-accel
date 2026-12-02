@@ -44,9 +44,10 @@ type Query struct {
 }
 
 type Request struct {
-	Cwd      string  `json:"cwd,omitempty"`
-	Queries  []Query `json:"queries"`
-	MaxChars int     `json:"maxChars,omitempty"`
+	Cwd          string   `json:"cwd,omitempty"`
+	Queries      []Query  `json:"queries"`
+	MaxChars     int      `json:"maxChars,omitempty"`
+	AllowedRoots []string `json:"-"` // 显式配置白名单时启用边界校验，默认为空即放行跨目录路径
 }
 
 type queryOutcome struct {
@@ -111,7 +112,7 @@ func Execute(
 				outcomes[idx] = queryOutcome{err: ctx.Err()}
 				return
 			}
-			outcomes[idx] = executeSingleQuery(ctx, baseCwd, timeout, concurrency, idx, prepared[idx], gitArgsList[idx])
+			outcomes[idx] = executeSingleQuery(ctx, baseCwd, req.AllowedRoots, timeout, concurrency, idx, prepared[idx], gitArgsList[idx])
 		}(i)
 	}
 	wg.Wait()
@@ -204,6 +205,7 @@ func validateAndNormalizeQuery(idx int, q Query) (Query, []string, error) {
 func executeSingleQuery(
 	ctx context.Context,
 	baseCwd string,
+	allowedRoots []string,
 	timeout time.Duration,
 	concurrency int,
 	idx int,
@@ -217,7 +219,7 @@ func executeSingleQuery(
 
 	targetPath := baseCwd
 	if strings.TrimSpace(q.Path) != "" {
-		resolved, err := toolutil.ResolveWithinRoots(q.Path, baseCwd)
+		resolved, err := toolutil.ResolveTargetPath(q.Path, baseCwd, allowedRoots)
 		if err != nil {
 			return queryOutcome{header: header, err: err}
 		}
@@ -228,7 +230,7 @@ func executeSingleQuery(
 	var err error
 	switch q.Type {
 	case "text", "regex":
-		body, err = runTextOrRegexQuery(ctx, baseCwd, targetPath, timeout, concurrency, q)
+		body, err = runTextOrRegexQuery(ctx, baseCwd, allowedRoots, targetPath, timeout, concurrency, q)
 	case "glob":
 		body, err = runGlobQuery(ctx, targetPath, q)
 	case "git":
@@ -240,6 +242,7 @@ func executeSingleQuery(
 func runTextOrRegexQuery(
 	ctx context.Context,
 	baseCwd string,
+	allowedRoots []string,
 	targetPath string,
 	timeout time.Duration,
 	concurrency int,
@@ -256,7 +259,7 @@ func runTextOrRegexQuery(
 		return body, err
 	}
 	if q.OutputMode == "content" && (q.ExpandSymbols == nil || *q.ExpandSymbols) {
-		body = appendMatchedSymbolBodies(baseCwd, targetPath, body, q.ContextLines)
+		body = appendMatchedSymbolBodies(baseCwd, allowedRoots, targetPath, body, q.ContextLines)
 	}
 	return body, nil
 }

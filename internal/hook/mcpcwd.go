@@ -1,7 +1,6 @@
 package hook
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -9,23 +8,14 @@ import (
 	"github.com/wegret/agy-accel/internal/infra/fsutil"
 )
 
-// evaluateMCPWorkspace 拦截 agy-accel 自身暴露的 4 个 MCP 工具，通过宿主可信的 workspacePaths/cwd
-// 透明注入当前会话的工作区 cwd，让模型免传 cwd 且避免多窗口跨会话串台，同时在入口拦截越界 cwd。
+// evaluateMCPWorkspace 仅负责为 agy-accel 的 4 个 MCP 工具透明补全缺省或相对 cwd；
+// 不做工作区硬拦截（绝不返回 deny），权限审批完全交还 Antigravity 宿主。
 func evaluateMCPWorkspace(in readguard.Input) (readguard.Output, bool) {
 	if !isAccelMCPTool(in.ToolCall.Name) {
 		return readguard.Output{}, false
 	}
 
-	hostRoots := collectHostRoots(in.WorkspacePaths, in.Cwd)
-	defaultCwd := ""
-	if len(hostRoots) > 0 {
-		defaultCwd = hostRoots[0]
-	} else if trimmedCwd := strings.TrimSpace(in.Cwd); trimmedCwd != "" {
-		if abs, ok := fsutil.ResolveAbs(trimmedCwd, ""); ok {
-			defaultCwd = abs
-		}
-	}
-
+	defaultCwd := resolveDefaultHostCwd(in.WorkspacePaths, in.Cwd)
 	reqCwd := extractCwdArg(in.ToolCall.Args)
 	if reqCwd == "" {
 		if defaultCwd == "" {
@@ -35,23 +25,6 @@ func evaluateMCPWorkspace(in readguard.Input) (readguard.Output, bool) {
 			Decision:  "ask",
 			Overwrite: map[string]any{"cwd": defaultCwd},
 		}, true
-	}
-
-	if len(hostRoots) > 0 {
-		absCwd, ok := fsutil.ResolveAbs(reqCwd, hostRoots[0])
-		if !ok || !fsutil.IsWithinWorkspace(absCwd, hostRoots, "") {
-			return readguard.Output{
-				Decision: "deny",
-				Reason:   fmt.Sprintf("拒绝越界 cwd %q：超出当前会话允许的工作区根目录", reqCwd),
-			}, true
-		}
-		if !filepath.IsAbs(reqCwd) {
-			return readguard.Output{
-				Decision:  "ask",
-				Overwrite: map[string]any{"cwd": absCwd},
-			}, true
-		}
-		return readguard.Output{Decision: "ask"}, true
 	}
 
 	if !filepath.IsAbs(reqCwd) && defaultCwd != "" {
@@ -78,18 +51,18 @@ func isAccelMCPTool(rawName string) bool {
 	return false
 }
 
-func collectHostRoots(workspacePaths []string, fallbackCwd string) []string {
-	var roots []string
-	seen := make(map[string]bool, len(workspacePaths))
+func resolveDefaultHostCwd(workspacePaths []string, fallbackCwd string) string {
 	for _, raw := range workspacePaths {
-		abs, ok := fsutil.ResolveAbs(raw, fallbackCwd)
-		if !ok || seen[abs] {
-			continue
+		if abs, ok := fsutil.ResolveAbs(raw, fallbackCwd); ok {
+			return abs
 		}
-		seen[abs] = true
-		roots = append(roots, abs)
 	}
-	return roots
+	if trimmed := strings.TrimSpace(fallbackCwd); trimmed != "" {
+		if abs, ok := fsutil.ResolveAbs(trimmed, ""); ok {
+			return abs
+		}
+	}
+	return ""
 }
 
 func extractCwdArg(args map[string]any) string {

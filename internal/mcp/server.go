@@ -361,25 +361,12 @@ func (s *Server) handleToolsCall(
 	callCtx, cancel := context.WithTimeout(ctx, toolCallTimeout)
 	defer cancel()
 
-	rootsErr := s.ensureRootsSynced(callCtx, writeMu, bw, mode)
-	roots := s.authorizedRoots()
-	if len(roots) == 0 {
-		if rootsErr != nil {
-			return successResponse(id, callToolResult{
-				Content: []textContent{{Type: "text", Text: fmt.Sprintf("同步宿主 roots/list 失败: %v", rootsErr)}},
-				IsError: true,
-			})
-		}
-		// 宿主显式声明支持 MCP roots 且返回空列表时保持 fail-closed，不退回信任请求自选 cwd。
-		if s.hostEnforcesRoots() {
-			return successResponse(id, callToolResult{
-				Content: []textContent{{Type: "text", Text: "拒绝执行：宿主未提供任何授权工作区根目录（roots/list 为空）"}},
-				IsError: true,
-			})
-		}
-	}
+	// 尽力同步宿主 roots/list 作为默认工作目录；不因无 roots 阻断显式传入路径的请求。
+	_ = s.ensureRootsSynced(callCtx, writeMu, bw, mode)
+	defaultCwd := s.defaultCwd()
+	allowedRoots := s.configuredRoots()
 
-	output, err := ExecuteTool(callCtx, s.cfg, s.spillStore, name, params.Arguments, roots, true)
+	output, err := ExecuteTool(callCtx, s.cfg, s.spillStore, name, params.Arguments, defaultCwd, allowedRoots, true)
 	if err != nil {
 		text := output
 		if strings.TrimSpace(text) == "" {
@@ -593,36 +580,30 @@ func decodeResponseID(raw json.RawMessage) (string, bool) {
 	return string(trimmed), true
 }
 
-func (s *Server) hostEnforcesRoots() bool {
+// defaultCwd 按优先级返回缺省工作目录：标准 roots/list > 旧式 initialize > 可信配置根目录。
+func (s *Server) defaultCwd() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.clientSupportsRoots
+
+	switch {
+	case s.clientSupportsRoots && s.hostRootsSynced && len(s.hostRoots) > 0:
+		return s.hostRoots[0]
+	case len(s.initRoots) > 0:
+		return s.initRoots[0]
+	case len(s.configRoots) > 0:
+		return s.configRoots[0]
+	default:
+		return ""
+	}
 }
 
-// authorizedRoots 按优先级返回当前会话受信任的根目录：标准 roots/list > 旧式 initialize 根目录 > 可信配置根目录。
-func (s *Server) authorizedRoots() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	var src []string
-	switch {
-	case s.clientSupportsRoots:
-		if s.hostRootsSynced && len(s.hostRoots) > 0 {
-			src = s.hostRoots
-		} else if len(s.configRoots) > 0 {
-			src = s.configRoots
-		}
-	case len(s.initRoots) > 0:
-		src = s.initRoots
-	case len(s.configRoots) > 0:
-		src = s.configRoots
-	}
-
-	if len(src) == 0 {
+// configuredRoots 仅返回显式通过 --root / AGY_ACCEL_ALLOWED_ROOTS / workspace.allowedRoots 配置的白名单根目录。
+func (s *Server) configuredRoots() []string {
+	if len(s.configRoots) == 0 {
 		return nil
 	}
-	cp := make([]string, len(src))
-	copy(cp, src)
+	cp := make([]string, len(s.configRoots))
+	copy(cp, s.configRoots)
 	return cp
 }
 

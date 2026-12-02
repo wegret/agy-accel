@@ -37,7 +37,7 @@ type cachedSymbolFile struct {
 
 // appendMatchedSymbolBodies 在命中数较少（1..8）时自动内联所属函数体；
 // 对未适配符号扫描的语言或函数外顶层命中，退化为带行号的通用上下文窗口，同样把“搜行号 -> 读文件”压成一轮。
-func appendMatchedSymbolBodies(baseCwd, targetPath, rawBody string, contextLines int) string {
+func appendMatchedSymbolBodies(baseCwd string, allowedRoots []string, targetPath, rawBody string, contextLines int) string {
 	lines := strings.Split(rawBody, "\n")
 	hits := make([]parsedHitLoc, 0, maxAutoExpandHits+1)
 	for _, ln := range lines {
@@ -77,7 +77,7 @@ func appendMatchedSymbolBodies(baseCwd, targetPath, rawBody string, contextLines
 		}
 
 		absPath := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(h.relFile)))
-		if !fsutil.IsWithinWorkspace(absPath, []string{baseCwd}, baseCwd) {
+		if len(allowedRoots) > 0 && !fsutil.IsWithinWorkspace(absPath, allowedRoots, baseCwd) {
 			continue
 		}
 		fc, loaded := cache[absPath]

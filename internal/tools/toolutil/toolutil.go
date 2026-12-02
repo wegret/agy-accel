@@ -40,23 +40,59 @@ func ResolveBaseCwd(cwd string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-// ResolveWithinRoots 将路径解析为绝对路径，并严格校验其落在允许的根目录集合之内（防目录穿越与软链接逃逸）。
-func ResolveWithinRoots(rawPath, baseCwd string, extraRoots ...string) (string, error) {
+// ResolveTargetPath 将路径基于 baseCwd 解析为规范绝对路径；
+// 默认不做跨目录阻断（权限归宿主）；仅当显式传入非空 allowedRoots 时才校验根目录白名单。
+func ResolveTargetPath(rawPath, baseCwd string, allowedRoots []string, extraRoots ...string) (string, error) {
 	absTarget, ok := fsutil.ResolveAbs(rawPath, baseCwd)
 	if !ok {
 		return "", fmt.Errorf("无法解析目标路径 %q", rawPath)
 	}
-	roots := make([]string, 0, 1+len(extraRoots))
-	roots = append(roots, baseCwd)
+	if len(allowedRoots) == 0 {
+		return absTarget, nil
+	}
+	roots := make([]string, 0, len(allowedRoots)+len(extraRoots))
+	roots = append(roots, allowedRoots...)
 	for _, r := range extraRoots {
 		if trimmed := strings.TrimSpace(r); trimmed != "" {
 			roots = append(roots, trimmed)
 		}
 	}
 	if !fsutil.IsWithinWorkspace(absTarget, roots, baseCwd) {
-		return "", fmt.Errorf("拒绝访问工作区外部路径 %q", rawPath)
+		return "", fmt.Errorf("拒绝访问白名单外部路径 %q", rawPath)
 	}
 	return absTarget, nil
+}
+
+// InferBaseCwdFromPaths 在无工作区且未传 cwd 时，从请求里的绝对路径自动推断一个存在的基准目录，避免无谓报错。
+func InferBaseCwdFromPaths(paths []string, treatAsFile bool) string {
+	for _, raw := range paths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || !filepath.IsAbs(trimmed) {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if info, err := os.Stat(clean); err == nil {
+			if info.IsDir() {
+				return clean
+			}
+			return filepath.Dir(clean)
+		}
+		if treatAsFile {
+			// 允许为尚未创建的新文件向上查找最近存在的父目录。
+			cur := filepath.Dir(clean)
+			for {
+				if info, err := os.Stat(cur); err == nil && info.IsDir() {
+					return cur
+				}
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				cur = parent
+			}
+		}
+	}
+	return ""
 }
 
 // ApplyBudgetAndSpill 对多个结果块执行水位预算分配与中间裁剪，严格遵守总字符上限（含分隔符与落盘提示）。

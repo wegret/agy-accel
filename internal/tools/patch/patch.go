@@ -42,6 +42,7 @@ type Request struct {
 	DryRun           bool       `json:"dryRun,omitempty"`
 	Verify           string     `json:"verify,omitempty"`
 	VerifyTimeoutSec int        `json:"verifyTimeoutSec,omitempty"`
+	AllowedRoots     []string   `json:"-"` // 显式配置白名单时启用边界校验，默认为空即放行跨目录路径
 }
 
 type stagedEdit struct {
@@ -90,7 +91,7 @@ func Execute(
 			return "", fmt.Errorf("edits[%d] (%s) 必须且仅能指定 create 或非空 hunks 其中之一", i, rawPath)
 		}
 
-		resolved, err := toolutil.ResolveWithinRoots(rawPath, baseCwd)
+		resolved, err := toolutil.ResolveTargetPath(rawPath, baseCwd, req.AllowedRoots)
 		if err != nil {
 			return "", fmt.Errorf("edits[%d]: %w", i, err)
 		}

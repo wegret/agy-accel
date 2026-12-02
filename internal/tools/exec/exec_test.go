@@ -37,9 +37,10 @@ func TestExecuteCompactFailureSpillAndBoundary(t *testing.T) {
 	}
 
 	if _, err := Execute(context.Background(), def.Output, def.Exec, store, Request{
-		Cwd:      ws,
-		Commands: []Task{{Name: "escape", Command: "echo hi", Cwd: ".."}},
-	}); err == nil || !strings.Contains(err.Error(), "工作区外部") {
-		t.Fatalf("应拒绝越界 task.cwd，实际 err=%v", err)
+		Cwd:          ws,
+		AllowedRoots: []string{ws},
+		Commands:     []Task{{Name: "escape", Command: "echo hi", Cwd: ".."}},
+	}); err == nil || !strings.Contains(err.Error(), "白名单外部") {
+		t.Fatalf("显式配置 AllowedRoots 时应拒绝越界 task.cwd，实际 err=%v", err)
 	}
 }

@@ -37,11 +37,12 @@ type Task struct {
 }
 
 type Request struct {
-	Cwd         string `json:"cwd,omitempty"`
-	Commands    []Task `json:"commands"`
-	Concurrency int    `json:"concurrency,omitempty"`
-	OutputMode  string `json:"outputMode,omitempty"`
-	MaxChars    int    `json:"maxChars,omitempty"`
+	Cwd          string   `json:"cwd,omitempty"`
+	Commands     []Task   `json:"commands"`
+	Concurrency  int      `json:"concurrency,omitempty"`
+	OutputMode   string   `json:"outputMode,omitempty"`
+	MaxChars     int      `json:"maxChars,omitempty"`
+	AllowedRoots []string `json:"-"` // 显式配置白名单时启用边界校验，默认为空即放行跨目录 cwd
 }
 
 type taskOutcome struct {
@@ -105,7 +106,7 @@ func Execute(
 		}
 		taskCwd := baseCwd
 		if strings.TrimSpace(task.Cwd) != "" {
-			resolved, err := toolutil.ResolveWithinRoots(task.Cwd, baseCwd)
+			resolved, err := toolutil.ResolveTargetPath(task.Cwd, baseCwd, req.AllowedRoots)
 			if err != nil {
 				return "", fmt.Errorf("commands[%d].cwd: %w", i, err)
 			}

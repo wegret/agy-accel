@@ -118,7 +118,7 @@ func TestRunSessionStartAndPreToolUse(t *testing.T) {
 			t.Fatalf("相对 cwd 应解析为 %q，实际 %+v", subDir, resp)
 		}
 
-		// 3. 越出当前会话工作区的 cwd：直接 deny。
+		// 3. 外部绝对路径 cwd：不做硬拦截（权限交还宿主），且不改写参数。
 		pOutside := fmt.Sprintf(
 			`{"hookEventName":"PreToolUse","workspacePaths":[%q],"toolCall":{"id":"4","name":"mcp_agy-accel_accel_exec","args":{"cwd":%q}}}`,
 			ws, outsideDir,
@@ -127,8 +127,8 @@ func TestRunSessionStartAndPreToolUse(t *testing.T) {
 		Run([]string{"pre-tool-use"}, strings.NewReader(pOutside), &out, cfg)
 		resp = readguard.Output{}
 		_ = json.Unmarshal(out.Bytes(), &resp)
-		if resp.Decision != "deny" || !strings.Contains(resp.Reason, "越界 cwd") {
-			t.Fatalf("越界 cwd 必须拒绝，实际 %+v", resp)
+		if resp.Decision != "ask" || len(resp.Overwrite) != 0 {
+			t.Fatalf("外部绝对 cwd 应交由宿主处理且不改写，实际 %+v", resp)
 		}
 
 		// 4. 非本插件 MCP 工具不受干预。

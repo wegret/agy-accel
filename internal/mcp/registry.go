@@ -13,6 +13,7 @@ import (
 	"github.com/wegret/agy-accel/internal/tools/inspect"
 	"github.com/wegret/agy-accel/internal/tools/patch"
 	"github.com/wegret/agy-accel/internal/tools/search"
+	"github.com/wegret/agy-accel/internal/tools/toolutil"
 )
 
 func isKnownTool(name string) bool {
@@ -24,36 +25,41 @@ func isKnownTool(name string) bool {
 	}
 }
 
-// resolveToolCwd 在会话已绑定受信任根目录时强制校验 cwd 边界；
-// 若宿主不支持 MCP roots 且未配置白名单根目录，MCP 模式（requireCwd=true）要求显式传入 cwd（兼容不传 roots 的宿主，同时绝不回退进程目录）。
-func resolveToolCwd(reqCwd string, allowedRoots []string, requireCwd bool) (string, error) {
-	trimmed := strings.TrimSpace(reqCwd)
-	if len(allowedRoots) == 0 {
-		if requireCwd && trimmed == "" {
-			return "", fmt.Errorf("当前 MCP 会话未绑定工作区根目录，请在参数中显式提供 cwd")
+// resolveToolCwd 按“请求 cwd -> 会话默认目录 -> 请求内绝对路径推断”解析工作目录；
+// 默认不做跨目录硬拦截（权限交还宿主），仅在显式配置 allowedRoots 白名单时校验根目录边界。
+func resolveToolCwd(reqCwd, defaultCwd, inferredCwd string, allowedRoots []string, requireCwd bool) (string, error) {
+	cand := strings.TrimSpace(reqCwd)
+	if cand == "" {
+		cand = strings.TrimSpace(defaultCwd)
+	}
+	if cand == "" {
+		cand = strings.TrimSpace(inferredCwd)
+	}
+	if cand == "" {
+		if requireCwd {
+			return "", fmt.Errorf("当前 MCP 会话未绑定工作区，请在参数中提供 cwd 或绝对路径")
 		}
-		return trimmed, nil
+		return "", nil
 	}
-	if trimmed == "" {
-		return allowedRoots[0], nil
-	}
-	absCwd, ok := fsutil.ResolveAbs(trimmed, allowedRoots[0])
+
+	absCwd, ok := fsutil.ResolveAbs(cand, defaultCwd)
 	if !ok {
-		return "", fmt.Errorf("无法解析 cwd %q", reqCwd)
+		return "", fmt.Errorf("无法解析 cwd %q", cand)
 	}
-	if !fsutil.IsWithinWorkspace(absCwd, allowedRoots, "") {
-		return "", fmt.Errorf("拒绝越界 cwd %q：超出当前会话允许的工作区根目录", reqCwd)
+	if len(allowedRoots) > 0 && !fsutil.IsWithinWorkspace(absCwd, allowedRoots, "") {
+		return "", fmt.Errorf("拒绝越界 cwd %q：超出配置允许的工作区根目录", cand)
 	}
 	return absCwd, nil
 }
 
-// ExecuteTool 归一化输入参数、校验会话工作区边界并按域传递子配置执行目标工具，供 MCP 服务与 cli 子命令共用。
+// ExecuteTool 归一化输入参数、解析工作目录并按域传递子配置执行目标工具，供 MCP 服务与 cli 子命令共用。
 func ExecuteTool(
 	ctx context.Context,
 	cfg config.Config,
 	spillStore *spill.Store,
 	name string,
 	rawArgs json.RawMessage,
+	defaultCwd string,
 	allowedRoots []string,
 	requireCwd bool,
 ) (string, error) {
@@ -68,11 +74,17 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 search 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
+		paths := make([]string, 0, len(req.Queries))
+		for _, q := range req.Queries {
+			paths = append(paths, q.Path)
+		}
+		inferred := toolutil.InferBaseCwdFromPaths(paths, false)
+		cwd, err := resolveToolCwd(req.Cwd, defaultCwd, inferred, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
 		req.Cwd = cwd
+		req.AllowedRoots = allowedRoots
 		return search.Execute(ctx, cfg.Output, cfg.Exec, spillStore, req)
 
 	case "inspect":
@@ -80,11 +92,17 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 inspect 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
+		paths := make([]string, 0, len(req.Files))
+		for _, f := range req.Files {
+			paths = append(paths, f.Path)
+		}
+		inferred := toolutil.InferBaseCwdFromPaths(paths, true)
+		cwd, err := resolveToolCwd(req.Cwd, defaultCwd, inferred, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
 		req.Cwd = cwd
+		req.AllowedRoots = allowedRoots
 		return inspect.Execute(ctx, cfg.Output, cfg.Exec, spillStore, req)
 
 	case "patch":
@@ -92,11 +110,17 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 patch 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
+		paths := make([]string, 0, len(req.Edits))
+		for _, e := range req.Edits {
+			paths = append(paths, e.Path)
+		}
+		inferred := toolutil.InferBaseCwdFromPaths(paths, true)
+		cwd, err := resolveToolCwd(req.Cwd, defaultCwd, inferred, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
 		req.Cwd = cwd
+		req.AllowedRoots = allowedRoots
 		return patch.Execute(ctx, cfg.Output, cfg.Exec, spillStore, req)
 
 	case "exec":
@@ -104,11 +128,17 @@ func ExecuteTool(
 		if err := json.Unmarshal(normArgs, &req); err != nil {
 			return "", fmt.Errorf("解析 exec 参数失败: %w", err)
 		}
-		cwd, err := resolveToolCwd(req.Cwd, allowedRoots, requireCwd)
+		paths := make([]string, 0, len(req.Commands))
+		for _, c := range req.Commands {
+			paths = append(paths, c.Cwd)
+		}
+		inferred := toolutil.InferBaseCwdFromPaths(paths, false)
+		cwd, err := resolveToolCwd(req.Cwd, defaultCwd, inferred, allowedRoots, requireCwd)
 		if err != nil {
 			return "", err
 		}
 		req.Cwd = cwd
+		req.AllowedRoots = allowedRoots
 		return exec.Execute(ctx, cfg.Output, cfg.Exec, spillStore, req)
 
 	default:
@@ -127,7 +157,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
+						"description": "Optional working directory; automatically filled when a workspace is open, or inferred from absolute target paths.",
 					},
 					"queries": map[string]any{
 						"type":        "array",
@@ -146,7 +176,7 @@ func toolDefinitions() []toolDefinition {
 								},
 								"path": map[string]any{
 									"type":        "string",
-									"description": "Optional file or directory path relative to cwd.",
+									"description": "Optional file or directory path (relative to cwd or absolute).",
 								},
 								"glob": map[string]any{
 									"type":        "string",
@@ -193,7 +223,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
+						"description": "Optional working directory; automatically filled when a workspace is open, or inferred from absolute target paths.",
 					},
 					"files": map[string]any{
 						"type":        "array",
@@ -203,7 +233,7 @@ func toolDefinitions() []toolDefinition {
 							"properties": map[string]any{
 								"path": map[string]any{
 									"type":        "string",
-									"description": "Relative or absolute file path inside cwd.",
+									"description": "Relative to cwd or absolute file path.",
 								},
 								"symbols": map[string]any{
 									"type":        "array",
@@ -242,7 +272,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
+						"description": "Optional working directory; automatically filled when a workspace is open, or inferred from absolute target paths.",
 					},
 					"edits": map[string]any{
 						"type":        "array",
@@ -252,7 +282,7 @@ func toolDefinitions() []toolDefinition {
 							"properties": map[string]any{
 								"path": map[string]any{
 									"type":        "string",
-									"description": "Target file path inside cwd.",
+									"description": "Target file path (relative to cwd or absolute).",
 								},
 								"hunks": map[string]any{
 									"type":        "array",
@@ -297,7 +327,7 @@ func toolDefinitions() []toolDefinition {
 				"properties": map[string]any{
 					"cwd": map[string]any{
 						"type":        "string",
-						"description": "Optional when an active workspace is open (auto-filled); required when no workspace is open.",
+						"description": "Optional working directory; automatically filled when a workspace is open, or inferred from absolute command cwd.",
 					},
 					"commands": map[string]any{
 						"type":        "array",
@@ -307,7 +337,7 @@ func toolDefinitions() []toolDefinition {
 							"properties": map[string]any{
 								"name":       map[string]any{"type": "string", "description": "Optional display label for the command."},
 								"command":    map[string]any{"type": "string", "description": "Shell command line to run."},
-								"cwd":        map[string]any{"type": "string", "description": "Optional working directory override inside cwd."},
+								"cwd":        map[string]any{"type": "string", "description": "Optional working directory override (relative to cwd or absolute)."},
 								"timeoutSec": map[string]any{"type": "integer", "description": "Optional timeout in seconds for this command."},
 							},
 							"required": []string{"command"},

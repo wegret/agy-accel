@@ -96,25 +96,26 @@ func TestNormalizeToolArgsAndParseFileURI(t *testing.T) {
 	}
 }
 
-func TestSessionWorkspaceBoundaryEnforced(t *testing.T) {
+func TestSessionWorkspaceDefaultAndOptInAllowlist(t *testing.T) {
 	wsAllowed := t.TempDir()
 	wsSub := filepath.Join(wsAllowed, "sub")
 	wsOutside := t.TempDir()
 	_ = os.MkdirAll(wsSub, 0o755)
 	_ = os.WriteFile(filepath.Join(wsSub, "ok.txt"), []byte("inside\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(wsOutside, "secret.txt"), []byte("outside\n"), 0o644)
+	outsideFile := filepath.Join(wsOutside, "secret.txt")
+	_ = os.WriteFile(outsideFile, []byte("outside\n"), 0o644)
 
 	cfg := config.Default()
 	cfg.DataDir = t.TempDir()
 
-	// 1. 已绑定工作区的会话：允许指向子目录的 cwd，拒绝指向外部目录的 cwd。
+	// 1. 默认模式（未配置白名单）：initialize 提供默认目录，但不拦截显式传入的外部 cwd。
 	srv := NewServer(cfg)
 	initReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootPath":%q}}`, wsAllowed)
 	okCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"ok.txt"}]}}}`, wsSub)
-	badCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"secret.txt"}]}}}`, wsOutside)
+	outsideCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"secret.txt"}]}}}`, wsOutside)
 
 	var out bytes.Buffer
-	if err := srv.Serve(context.Background(), strings.NewReader(initReq+"\n"+okCall+"\n"+badCall+"\n"), &out); err != nil {
+	if err := srv.Serve(context.Background(), strings.NewReader(initReq+"\n"+okCall+"\n"+outsideCall+"\n"), &out); err != nil {
 		t.Fatalf("Serve 失败: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -124,36 +125,36 @@ func TestSessionWorkspaceBoundaryEnforced(t *testing.T) {
 	if !strings.Contains(lines[1], "inside") || !strings.Contains(lines[1], `"isError":false`) {
 		t.Fatalf("会话子目录 cwd 应放行: %s", lines[1])
 	}
-	if !strings.Contains(lines[2], `"isError":true`) || !strings.Contains(lines[2], "越界 cwd") {
-		t.Fatalf("越出 initialize 根目录的 cwd 必须拒绝: %s", lines[2])
+	if !strings.Contains(lines[2], "outside") || !strings.Contains(lines[2], `"isError":false`) {
+		t.Fatalf("未启用白名单时显式外部 cwd 应放行: %s", lines[2])
 	}
 
-	// 2. 宿主不支持 roots 且未配置可信根目录时：缺省 cwd 报错（不回退进程目录），显式传 cwd 开箱放行。
+	// 2. 无工作区会话：相对路径缺省 cwd 报错（不误用进程目录）；但若参数自带绝对路径则自动推断目录放行。
 	unbound := NewServer(cfg)
 	initEmpty := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
-	noCwdCall := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"ok.txt"}]}}}`
-	explicitCwdCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"secret.txt"}]}}}`, wsOutside)
+	noCwdRelCall := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"ok.txt"}]}}}`
+	noCwdAbsCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":%q}]}}}`, outsideFile)
 	var out2 bytes.Buffer
-	if err := unbound.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+noCwdCall+"\n"+explicitCwdCall+"\n"), &out2); err != nil {
+	if err := unbound.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+noCwdRelCall+"\n"+noCwdAbsCall+"\n"), &out2); err != nil {
 		t.Fatalf("Serve 失败: %v", err)
 	}
 	lines2 := strings.Split(strings.TrimSpace(out2.String()), "\n")
 	if len(lines2) != 3 {
 		t.Fatalf("期望 3 行响应，实际 %d:\n%s", len(lines2), out2.String())
 	}
-	if !strings.Contains(lines2[1], `"isError":true`) || !strings.Contains(lines2[1], "显式提供 cwd") {
-		t.Fatalf("未绑定会话缺少 cwd 时必须报错: %s", lines2[1])
+	if !strings.Contains(lines2[1], `"isError":true`) || !strings.Contains(lines2[1], "提供 cwd 或绝对路径") {
+		t.Fatalf("无工作区且仅传相对路径时必须报错: %s", lines2[1])
 	}
 	if !strings.Contains(lines2[2], "outside") || !strings.Contains(lines2[2], `"isError":false`) {
-		t.Fatalf("不支持 roots 的宿主显式传入 cwd 应放行: %s", lines2[2])
+		t.Fatalf("无工作区但参数已含绝对路径时应自动推断目录并放行: %s", lines2[2])
 	}
 
-	// 3. 宿主未提供工作区但服务端配置了可信 allowedRoots：仅允许配置根目录及子目录。
+	// 3. 显式配置可信 allowedRoots 白名单时：严格仅放行配置根目录及子目录，拦截外部 cwd。
 	cfgWithRoots := cfg
 	cfgWithRoots.Workspace.AllowedRoots = []string{wsAllowed}
 	configured := NewServer(cfgWithRoots)
 	var out3 bytes.Buffer
-	if err := configured.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+okCall+"\n"+badCall+"\n"), &out3); err != nil {
+	if err := configured.Serve(context.Background(), strings.NewReader(initEmpty+"\n"+okCall+"\n"+outsideCall+"\n"), &out3); err != nil {
 		t.Fatalf("Serve 失败: %v", err)
 	}
 	lines3 := strings.Split(strings.TrimSpace(out3.String()), "\n")
@@ -161,10 +162,10 @@ func TestSessionWorkspaceBoundaryEnforced(t *testing.T) {
 		t.Fatalf("期望 3 行响应，实际 %d:\n%s", len(lines3), out3.String())
 	}
 	if !strings.Contains(lines3[1], "inside") || !strings.Contains(lines3[1], `"isError":false`) {
-		t.Fatalf("可信配置根目录内子目录应放行: %s", lines3[1])
+		t.Fatalf("白名单根目录内子目录应放行: %s", lines3[1])
 	}
 	if !strings.Contains(lines3[2], `"isError":true`) || !strings.Contains(lines3[2], "越界 cwd") {
-		t.Fatalf("越出可信配置根目录的 cwd 必须拒绝: %s", lines3[2])
+		t.Fatalf("显式配置白名单时，外部 cwd 必须拒绝: %s", lines3[2])
 	}
 }
 
@@ -232,39 +233,39 @@ func TestMCPRootsListAndChangeNotification(t *testing.T) {
 		t.Fatalf("initialize 响应异常: %s", initResp)
 	}
 
-	// 2. 发送 notifications/initialized 后应主动拉取 roots/list，初始仅授权 ws1。
+	// 2. 发送 notifications/initialized 后应主动拉取 roots/list，缺省 cwd 自动指向 ws1。
 	writeLine(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	replyRootsList([]string{ws1})
 
-	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"a.txt"}]}}}`))
+	writeLine(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"a.txt"}]}}}`)
 	if r := readLine(); !strings.Contains(r, "from-ws1") || !strings.Contains(r, `"isError":false`) {
-		t.Fatalf("ws1 内请求应放行: %s", r)
-	}
-	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"b.txt"}]}}}`, ws2))
-	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "越界 cwd") {
-		t.Fatalf("未授权的 ws2 必须拒绝: %s", r)
+		t.Fatalf("缺省 cwd 应指向 ws1: %s", r)
 	}
 
-	// 3. 触发 notifications/roots/list_changed 切换为 ws2：ws2 放行，旧的 ws1 立即失效。
+	// 3. 触发 notifications/roots/list_changed 切换为 ws2：缺省 cwd 自动切到 ws2，显式跨目录 cwd 也不再被硬拒。
 	writeLine(`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`)
 	replyRootsList([]string{ws2})
 
-	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"b.txt"}]}}}`, ws2))
+	writeLine(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"b.txt"}]}}}`)
 	if r := readLine(); !strings.Contains(r, "from-ws2") || !strings.Contains(r, `"isError":false`) {
-		t.Fatalf("切换后的 ws2 应放行: %s", r)
+		t.Fatalf("切换后的缺省 cwd 应指向 ws2: %s", r)
 	}
-	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"a.txt"}]}}}`, ws1))
-	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "越界 cwd") {
-		t.Fatalf("移除后的 ws1 必须拒绝: %s", r)
+	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"a.txt"}]}}}`, ws1))
+	if r := readLine(); !strings.Contains(r, "from-ws1") || !strings.Contains(r, `"isError":false`) {
+		t.Fatalf("未启用白名单时显式传入外部 cwd 应放行: %s", r)
 	}
 
-	// 4. 宿主清空全部 roots 后必须 fail-closed，显式传 cwd 也拒绝。
+	// 4. 宿主清空全部 roots 后，仅传相对路径报错，显式传绝对路径或 cwd 仍可正常执行。
 	writeLine(`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`)
 	replyRootsList(nil)
 
+	writeLine(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"inspect","arguments":{"files":[{"path":"b.txt"}]}}}`)
+	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "提供 cwd 或绝对路径") {
+		t.Fatalf("清空 roots 且无路径信息时应提示提供 cwd 或绝对路径: %s", r)
+	}
 	writeLine(fmt.Sprintf(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"inspect","arguments":{"cwd":%q,"files":[{"path":"b.txt"}]}}}`, ws2))
-	if r := readLine(); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "roots/list 为空") {
-		t.Fatalf("清空 roots 后必须拒绝任意 cwd: %s", r)
+	if r := readLine(); !strings.Contains(r, "from-ws2") || !strings.Contains(r, `"isError":false`) {
+		t.Fatalf("清空 roots 后显式传入 cwd 应正常放行: %s", r)
 	}
 
 	_ = c2sW.Close()

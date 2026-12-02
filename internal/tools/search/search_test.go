@@ -100,7 +100,7 @@ func TestSearchExpansionRespectsStrictCharCapAndKeepsHitLine(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(ws, "mixed.txt"), []byte("target_marker = 42\n"+longLine+"\n"), 0o644)
 
 	rawBody := "mixed.txt:1:target_marker = 42"
-	got := appendMatchedSymbolBodies(ws, ws, rawBody, 0)
+	got := appendMatchedSymbolBodies(ws, nil, ws, rawBody, 0)
 	suffix := strings.TrimPrefix(got, rawBody)
 	suffix = strings.TrimPrefix(suffix, "\n\n")
 	if suffix == "" {
@@ -118,7 +118,7 @@ func TestSearchExpansionRespectsStrictCharCapAndKeepsHitLine(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(ws, "minified.txt"), []byte(hugeHit+"\n"), 0o644)
 
 	rawMin := "minified.txt:1:" + hugeHit
-	gotMin := appendMatchedSymbolBodies(ws, ws, rawMin, 0)
+	gotMin := appendMatchedSymbolBodies(ws, nil, ws, rawMin, 0)
 	minSuffix := strings.TrimPrefix(strings.TrimPrefix(gotMin, rawMin), "\n\n")
 	if minSuffix == "" {
 		t.Fatalf("超长单行命中应裁剪保留而非空展开")
@@ -131,15 +131,16 @@ func TestSearchExpansionRespectsStrictCharCapAndKeepsHitLine(t *testing.T) {
 	}
 }
 
-func TestSecurityBlocksWorkspaceEscapeAndDangerousGit(t *testing.T) {
+func TestSecurityBlocksAllowlistEscapeAndDangerousGit(t *testing.T) {
 	ws := t.TempDir()
 	def := config.Default()
 
 	if _, err := Execute(context.Background(), def.Output, def.Exec, nil, Request{
-		Cwd:     ws,
-		Queries: []Query{{Type: "text", Pattern: "x", Path: ".."}},
-	}); err == nil || !strings.Contains(err.Error(), "工作区外部") {
-		t.Fatalf("应拒绝越界检索路径，实际 err=%v", err)
+		Cwd:          ws,
+		AllowedRoots: []string{ws},
+		Queries:      []Query{{Type: "text", Pattern: "x", Path: ".."}},
+	}); err == nil || !strings.Contains(err.Error(), "白名单外部") {
+		t.Fatalf("显式配置 AllowedRoots 时应拒绝越界检索路径，实际 err=%v", err)
 	}
 
 	badGit := []string{

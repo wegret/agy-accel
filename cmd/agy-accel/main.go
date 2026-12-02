@@ -151,7 +151,11 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	spillStore := spill.NewStore(cfg.DataDir, cfg.Spill)
 
-	output, err := mcp.ExecuteTool(context.Background(), cfg, spillStore, toolName, json.RawMessage(rawPayload), cfg.Workspace.AllowedRoots, false)
+	defaultCwd := ""
+	if len(cfg.Workspace.AllowedRoots) > 0 {
+		defaultCwd = cfg.Workspace.AllowedRoots[0]
+	}
+	output, err := mcp.ExecuteTool(context.Background(), cfg, spillStore, toolName, json.RawMessage(rawPayload), defaultCwd, cfg.Workspace.AllowedRoots, false)
 	if output != "" {
 		_, _ = fmt.Fprintln(stdout, output)
 	}
